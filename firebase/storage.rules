@@ -1,0 +1,66 @@
+rules_version = '2';
+
+// STORAGE SECURITY RULES PARA SERVICIO TÉCNICO
+// 
+// ESTRUCTURA:
+// - orders/{orderId}/photos/{filename} - Fotos de órdenes
+// - orders/{orderId}/history/{historyId}/{filename} - Fotos del historial
+//
+// SEGURIDAD:
+// - Solo admin puede subir archivos
+// - Validación: solo imágenes, max 10MB
+// - Lectura pública mediante Cloud Function con URLs firmadas (recomendado)
+// - O lectura pública directa (menos seguro pero más simple para MVP)
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Helper: verificar si es admin
+    function isAdmin() {
+      return request.auth != null &&
+             firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Helper: validar archivo de imagen
+    function isValidImage() {
+      return request.resource.contentType.matches('image/.*') &&
+             request.resource.size < 10 * 1024 * 1024; // Max 10MB
+    }
+    
+    // Fotos de órdenes
+    match /orders/{orderId}/photos/{filename} {
+      // Solo admin puede subir
+      allow create: if isAdmin() && isValidImage();
+      
+      // Solo admin puede eliminar
+      allow delete: if isAdmin();
+      
+      // OPCIÓN 1 (SIMPLE - MVP): Lectura pública
+      // Permite que cualquiera descargue las fotos si tiene la URL
+      allow read: if true;
+      
+      // OPCIÓN 2 (SEGURA): Solo admin puede leer
+      // El cliente público usa Cloud Functions para obtener URLs firmadas
+      // allow read: if isAdmin();
+    }
+    
+    // Fotos del historial
+    match /orders/{orderId}/history/{historyId}/{filename} {
+      allow create: if isAdmin() && isValidImage();
+      allow delete: if isAdmin();
+      
+      // Usar la misma estrategia que arriba
+      allow read: if true;
+      // allow read: if isAdmin(); // Para URLs firmadas
+    }
+  }
+}
+
+// INSTRUCCIONES:
+// 1. Para MVP rápido: usar lectura pública (allow read: if true)
+// 2. Para producción: usar Cloud Functions con URLs firmadas
+//    - Ver functions/index.js para la implementación
+//    - Cambiar las reglas a: allow read: if isAdmin()
+//
+// DEPLOY:
+// firebase deploy --only storage

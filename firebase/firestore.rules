@@ -1,0 +1,104 @@
+rules_version = '2';
+
+// FIRESTORE SECURITY RULES PARA SERVICIO TÉCNICO
+// 
+// MODELO DE DATOS:
+// - users/{userId} - Información de usuarios (role: 'admin' | 'tecnico')
+// - orders/{orderId} - Órdenes de servicio
+// - orders/{orderId}/history/{historyId} - Historial de progreso de cada orden
+//
+// REGLAS DE SEGURIDAD:
+// 1. Solo administradores pueden crear/modificar órdenes
+// 2. Lectura pública de órdenes SOLO mediante token_publico válido
+// 3. Solo admin puede escribir en el historial
+// 4. El token_publico es inmutable (no se puede cambiar después de crearlo)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function: verificar si el usuario es admin
+    function isAdmin() {
+      return request.auth != null && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Helper function: verificar si el usuario está autenticado
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // COLECCIÓN: users
+    // Solo los admins pueden leer todos los usuarios
+    // Los usuarios pueden leer su propio documento
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isAdmin() || request.auth.uid == userId);
+      allow write: if isAdmin();
+    }
+    
+    // COLECCIÓN: orders
+    // IMPORTANTE: La lectura pública se maneja mediante el token_publico
+    match /orders/{orderId} {
+      // Solo admin puede crear y actualizar órdenes
+      allow create: if isAdmin() && 
+                      request.resource.data.photos is list && 
+                      request.resource.data.photos.size() > 0 &&
+                      request.resource.data.token_publico is string &&
+                      request.resource.data.token_publico.size() >= 32;
+      
+      // Admin puede actualizar pero NO puede cambiar el token_publico
+      allow update: if isAdmin() && 
+                      (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['token_publico']));
+      
+      // Admin puede eliminar
+      allow delete: if isAdmin();
+      
+      // Admin puede leer todas las órdenes
+      allow read: if isAdmin();
+      
+      // LECTURA PÚBLICA: Permitir lectura si se proporciona el token correcto
+      // NOTA: Esta regla requiere una consulta específica con where('token_publico', '==', token)
+      // desde el cliente o mejor aún, usar una Cloud Function para mayor seguridad
+      allow read: if resource.data.token_publico == request.query.token_publico;
+      
+      // SUBCOLLECTION: history - Historial de progreso
+      match /history/{historyId} {
+        // Solo admin puede crear entradas de historial
+        allow create: if isAdmin() &&
+                        request.resource.data.timestamp is timestamp &&
+                        request.resource.data.tecnico_nombre is string &&
+                        request.resource.data.nota is string;
+        
+        // Solo admin puede actualizar/eliminar
+        allow update, delete: if isAdmin();
+        
+        // Admin puede leer todo el historial
+        allow read: if isAdmin();
+        
+        // LECTURA PÚBLICA: Si la orden padre es accesible por token, el historial también
+        // Esta regla permite que el cliente público lea el historial si tiene acceso a la orden
+        allow read: if exists(/databases/$(database)/documents/orders/$(orderId)) &&
+                      get(/databases/$(database)/documents/orders/$(orderId)).data.token_publico == request.query.token_publico;
+      }
+    }
+  }
+}
+
+// INSTRUCCIONES DE DESPLIEGUE:
+// 1. Copia este contenido en Firebase Console > Firestore Database > Rules
+// 2. O usa Firebase CLI:
+//    - firebase init firestore (si no lo has hecho)
+//    - Copia este contenido a firestore.rules
+//    - firebase deploy --only firestore:rules
+//
+// LIMITACIONES DE SEGURIDAD:
+// La lectura pública por token_publico mediante query tiene una limitación:
+// Firestore no permite validar el query parameter antes de ejecutar la consulta.
+// 
+// SOLUCIÓN RECOMENDADA (más segura):
+// Usar una Cloud Function que:
+// 1. Recibe el token_publico
+// 2. Busca la orden en Firestore con privilegios admin
+// 3. Retorna los datos si el token es válido
+// 4. El cliente llama a esta función en lugar de consultar directamente Firestore
+//
+// Ver el archivo functions/index.js para la implementación de la Cloud Function

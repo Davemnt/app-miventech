@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===== FUNCIONES AUXILIARES =====
+    
+    // Verificar si el usuario está autenticado
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Verificar si el usuario es admin
+    function isAdmin() {
+      return isAuthenticated() && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Verificar si el usuario es el dueño del documento
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // ===== COLECCIÓN: users =====
+    // Solo admins pueden leer/escribir usuarios
+    // Los usuarios pueden leer su propio perfil
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    
+    // ===== COLECCIÓN: orders =====
+    match /orders/{orderId} {
+      
+      // Admins pueden hacer todo
+      allow read, write: if isAdmin();
+      
+      // Clientes NO pueden leer directamente
+      // (deben usar la vista pública con token)
+      
+      // ===== SUBCOLECCIÓN: history =====
+      match /history/{historyId} {
+        // Solo admins pueden crear entradas de historial
+        allow create: if isAdmin() && 
+                         request.resource.data.keys().hasAll(['timestamp', 'tecnico_nombre', 'nota']) &&
+                         request.resource.data.tecnico_nombre is string &&
+                         request.resource.data.nota is string &&
+                         request.resource.data.timestamp == request.time;
+        
+        // Solo admins pueden leer el historial completo
+        allow read: if isAdmin();
+        
+        // Solo admins pueden actualizar (por si necesitas editar)
+        allow update: if isAdmin();
+        
+        // Solo admins pueden eliminar
+        allow delete: if isAdmin();
+      }
+    }
+    
+    // ===== COLECCIÓN: clientes =====
+    // (Si decides implementar gestión de clientes)
+    match /clientes/{clienteId} {
+      allow read, write: if isAdmin();
+    }
+    
+    // ===== COLECCIÓN: configuracion =====
+    // (Para settings de la app)
+    match /configuracion/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // ===== DENEGACIÓN POR DEFECTO =====
+    // Cualquier otra colección o ruta está bloqueada
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

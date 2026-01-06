@@ -1,0 +1,51 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // ===== FUNCIONES AUXILIARES =====
+    
+    // Verificar si el usuario es admin
+    function isAdmin() {
+      return request.auth != null && 
+             firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Validar que el archivo es una imagen
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    
+    // Validar tamaño máximo (10MB)
+    function isValidSize() {
+      return request.resource.size < 10 * 1024 * 1024;
+    }
+    
+    // ===== CARPETA: orders/{orderId}/ =====
+    match /orders/{orderId}/{allPaths=**} {
+      // Solo admins pueden subir archivos
+      allow create: if isAdmin() && isImage() && isValidSize();
+      
+      // Cualquiera puede leer (las URLs serán públicas para clientes)
+      allow read: if true;
+      
+      // Solo admins pueden actualizar
+      allow update: if isAdmin() && isImage() && isValidSize();
+      
+      // Solo admins pueden eliminar
+      allow delete: if isAdmin();
+    }
+    
+    // ===== CARPETA: temp/ =====
+    // Para subidas temporales si las necesitas
+    match /temp/{allPaths=**} {
+      allow create: if isAdmin() && isImage() && isValidSize();
+      allow read: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    
+    // ===== DENEGACIÓN POR DEFECTO =====
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
